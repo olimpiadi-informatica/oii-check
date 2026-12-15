@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auth::{Auth, AuthConfig};
-use axum::body::Bytes;
+use axum::body::to_bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Json, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Json, Request, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::IntoResponse;
@@ -234,12 +234,21 @@ async fn no_screen(
 
 async fn screen(
     State(state): State<AppState>,
-    Auth(token): Auth,
-    ClientTs(client_ts): ClientTs,
-    Fingerprint(fp): Fingerprint,
-    TypedHeader(content_type): TypedHeader<ContentType>,
-    body: Bytes,
+    req: Request,
 ) -> Result<(), StatusCode> {
+    // Drain the body (bounded by DefaultBodyLimit) before validating headers
+    // so early 401/400 responses don't trigger TCP RST / nginx Broken pipe -> 502.
+    let (mut parts, body) = req.into_parts();
+    let body = to_bytes(body, usize::MAX)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+
+    let Auth(token) = Auth::from_request_parts(&mut parts, &state).await?;
+    let ClientTs(client_ts) = ClientTs::from_request_parts(&mut parts, &state).await?;
+    let Fingerprint(fp) = Fingerprint::from_request_parts(&mut parts, &state).await?;
+    let TypedHeader(content_type) = TypedHeader::<ContentType>::from_request_parts(&mut parts, &state)
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
     let server_ts = unix_timestamp_seconds();
     let token_dir = state.data_dir.join(&token);
     let fp_dir = token_dir.join(&fp);
