@@ -23,6 +23,15 @@ It embeds the target contest interface inside a full-window iframe while running
     `POST /screen`.
   - Can be toggled on or off via the client configuration flag `ENABLE_SCREEN_RECORDING`.
 
+- **Mobile Camera Proctoring (`/camera.html`)**:
+  - Standalone mobile-friendly page at `/camera.html` (can also be served on a separate subdomain) for recording from a
+    device camera via `navigator.mediaDevices.getUserMedia` instead of screen sharing.
+  - Contestants enter their username/token (or prefill via `?user=...` / `?token=...`), which is sent in the
+    `X-OII-USER` header.
+  - Supports switching between front and rear cameras, uses the Screen Wake Lock API to keep the mobile screen awake,
+    encodes frames as JPEG, and posts to `POST /camera` (or `POST /no-camera` when stopped).
+  - Gated by the server configuration flag `enable_camera = true` in `config.toml` (disabled by default).
+
 - **Client-Side Queueing & Fault Tolerance**:
   - Buffers telemetry payloads in memory if the connection drops.
   - Automatically flushes queued requests once connectivity is restored.
@@ -55,7 +64,8 @@ Client-side parameters are configured in [`static/js/config.js`](static/js/confi
 |-----------|------|-------------|
 | `listen` | string | Socket address to bind to (e.g. `"127.0.0.1:3000"` or `"0.0.0.0:8080"`). |
 | `data_dir` | string | Directory where telemetry logs and captured screenshots are stored. |
-| `max_screen_size_kib` | integer | Optional maximum screenshot upload size in KiB for `POST /screen` (defaults to `16384`, i.e. 16 MiB). |
+| `max_screen_size_kib` | integer | Optional maximum image upload size in KiB for `POST /screen` and `POST /camera` (defaults to `16384`, i.e. 16 MiB). |
+| `enable_camera` | boolean | Optional flag to enable the `POST /camera` and `POST /no-camera` endpoints for `/camera.html` (defaults to `false`). |
 | `auth.method` | string | Authentication method (`"cms_cookie"` or `"header"`). |
 | `auth.cookie_name` | string | Optional cookie name when using CMS cookie authentication; if omitted, autodetects `*_login` cookies and uses the most recently issued valid one. |
 | `auth.secret` | string | Shared HMAC secret used to verify CMS signed cookies (hex-encoded or raw string). |
@@ -73,7 +83,9 @@ data/
     ├── logs.json
     └── <fingerprint>/
         ├── 1775836491.512.jpg
-        └── 1775836501.530.png
+        ├── 1775836501.530.png
+        └── camera/
+            └── 1775836510.120.jpg
 ```
 
 ### `logs.json` Format
@@ -119,6 +131,34 @@ When screen recording is enabled (`ENABLE_SCREEN_RECORDING = true`) and the user
   "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
   "no_screen": true,
   "server_ts": 1775836491.545
+}
+```
+
+#### Camera Capture Record
+
+When `enable_camera = true`, frames uploaded from `/camera.html` via `POST /camera` are saved under `{data_dir}/{user}/{fp}/camera/` and logged with `"source": "camera"`:
+
+```json
+{
+  "client_ts": 1775836510.120,
+  "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
+  "source": "camera",
+  "filename": "camera/1775836510.120.jpg",
+  "server_ts": 1775836510.155
+}
+```
+
+#### No-Camera Record
+
+When a `/camera.html` session has started but the camera is stopped or interrupted, `POST /no-camera` logs:
+
+```json
+{
+  "client_ts": 1775836520.120,
+  "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
+  "source": "camera",
+  "no_camera": true,
+  "server_ts": 1775836520.150
 }
 ```
 

@@ -22,8 +22,14 @@ pub enum AuthConfig {
     },
 }
 
-fn is_valid_identity(s: &str) -> bool {
-    !s.is_empty() && !s.contains('/') && !s.contains('\\') && !s.contains("..")
+pub(crate) fn is_valid_identity(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s != "."
+        && !s.contains('/')
+        && !s.contains('\\')
+        && !s.contains("..")
+        && !s.bytes().any(|b| b.is_ascii_control())
 }
 
 pub struct Auth(pub String);
