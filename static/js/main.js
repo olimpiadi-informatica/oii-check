@@ -86,6 +86,11 @@ async function flushPendingRequests() {
             }
 
             if (!response.ok) {
+                if (response.status === 400 || response.status === 413) {
+                    pendingRequests.shift();
+                    prunePendingRequests();
+                    continue;
+                }
                 return;
             }
 
@@ -215,6 +220,8 @@ function toggleScreenSharing() {
         });
 }
 
+const captureCanvas = document.createElement("canvas");
+
 function canvasToBlob(canvas, type, quality) {
     return new Promise(resolve => canvas.toBlob(resolve, type, quality));
 }
@@ -227,6 +234,18 @@ async function encodeImage(canvas) {
     return list.filter(x => x !== null).reduce((a, b) => { return b.size < a.size ? b : a; });
 }
 
+function drawScaled(source, sourceWidth, sourceHeight) {
+    const scale = Math.min(
+        1,
+        SCREEN_CAPTURE_MAX_WIDTH / sourceWidth,
+        SCREEN_CAPTURE_MAX_HEIGHT / sourceHeight,
+    );
+    captureCanvas.width = Math.round(sourceWidth * scale);
+    captureCanvas.height = Math.round(sourceHeight * scale);
+    const context = captureCanvas.getContext("2d");
+    context.drawImage(source, 0, 0, captureCanvas.width, captureCanvas.height);
+}
+
 async function checkScreen() {
     if (!ENABLE_SCREEN_RECORDING) {
         return;
@@ -237,26 +256,46 @@ async function checkScreen() {
     }
 
     const videoTrack = video.srcObject.getVideoTracks()[0];
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    const sourceWidth = videoTrack.getSettings().width;
-    const sourceHeight = videoTrack.getSettings().height;
-    const scale = Math.min(
-        1,
-        SCREEN_CAPTURE_MAX_WIDTH / sourceWidth,
-        SCREEN_CAPTURE_MAX_HEIGHT / sourceHeight,
-    );
-    canvas.width = Math.round(sourceWidth * scale);
-    canvas.height = Math.round(sourceHeight * scale);
+    if (!videoTrack || videoTrack.readyState !== "live" || videoTrack.muted) {
+        postRequest("./no-screen", unixTimestampSeconds(), fingerprint);
+        return;
+    }
 
-    if (modalOverlay.style.display === "flex") {
-        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    // Prefer ImageCapture.grabFrame() so captures keep updating even when the
+    // browser window is occluded by an IDE or in a background tab.
+    let frame = null;
+    if (typeof window.ImageCapture === "function") {
+        try {
+            frame = await new window.ImageCapture(videoTrack).grabFrame();
+        } catch {
+            frame = null;
+        }
+    }
+
+    if (frame) {
+        try {
+            drawScaled(frame, frame.width, frame.height);
+        } finally {
+            frame.close();
+        }
     } else {
-        context.drawImage(videoMini, 0, 0, canvas.width, canvas.height);
+        const activeVideo = window.getComputedStyle(modalOverlay).display !== "none"
+            ? video
+            : videoMini;
+        if (activeVideo.paused) {
+            activeVideo.play().catch(() => {});
+        }
+        const settings = videoTrack.getSettings();
+        const sourceWidth = activeVideo.videoWidth || settings.width || 0;
+        const sourceHeight = activeVideo.videoHeight || settings.height || 0;
+        if (activeVideo.readyState < 2 || !sourceWidth || !sourceHeight) {
+            return;
+        }
+        drawScaled(activeVideo, sourceWidth, sourceHeight);
     }
 
     const timestamp = unixTimestampSeconds();
-    const blob = await encodeImage(canvas);
+    const blob = await encodeImage(captureCanvas);
     postRequest("./screen", timestamp, fingerprint, blob, blob.type);
 }
 

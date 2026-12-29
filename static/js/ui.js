@@ -68,12 +68,18 @@ export function setScreenPlayingState() {
     screenStatusIndicator.className = "notification-status status-success";
     videoMini.style.display = "flex";
     videoIcon.style.display = "none";
+    if (videoMini.srcObject) {
+        videoMini.play().catch(() => {});
+    }
 }
 
 function closeModal() {
     modalOverlay.style.display = "none";
     if (ENABLE_INTERNET_CHECK || ENABLE_SCREEN_RECORDING) {
         floatingNotification.style.display = "flex";
+        if (videoMini.srcObject) {
+            videoMini.play().catch(() => {});
+        }
     }
 }
 
@@ -81,6 +87,9 @@ function openModal() {
     if (ENABLE_INTERNET_CHECK || ENABLE_SCREEN_RECORDING) {
         modalOverlay.style.display = "flex";
         floatingNotification.style.display = "none";
+        if (video.srcObject) {
+            video.play().catch(() => {});
+        }
     }
 }
 
