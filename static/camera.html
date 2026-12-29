@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Olimpiadi Italiane di Informatica - Fotocamera</title>
+    <link rel="icon" href="/content/favicon.ico">
+    <link rel="stylesheet" href="/css/camera.css">
+    <script type="module" src="/js/camera.js"></script>
+</head>
+<body>
+    <main class="app">
+        <h1>Controllo Fotocamera</h1>
+
+        <section class="card status" aria-live="polite">
+            <div class="status-row">
+                <span class="dot stopped" id="status-dot"></span>
+                <strong id="status-label">Fotocamera non attiva</strong>
+            </div>
+            <div class="muted" id="status-meta">Inserisci il tuo username o token e avvia la fotocamera.</div>
+        </section>
+
+        <form class="card" id="user-form" novalidate>
+            <label for="username-input">Username o Token</label>
+            <input id="username-input" type="text" placeholder="es. mario_rossi o token"
+                autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="128" required>
+            <p class="error-text" id="user-error" hidden></p>
+        </form>
+
+        <section class="card preview-card">
+            <div class="preview-box">
+                <video id="camera-preview" autoplay muted playsinline></video>
+                <div class="placeholder" id="preview-placeholder">Premi "Avvia fotocamera" per iniziare</div>
+                <span class="badge" id="camera-badge" hidden></span>
+            </div>
+            <div class="controls">
+                <button type="button" class="btn primary" id="toggle-camera">Avvia fotocamera</button>
+                <button type="button" class="btn secondary" id="switch-camera" disabled>Cambia fotocamera</button>
+            </div>
+        </section>
+
+        <div class="error-banner" id="error-banner" role="alert" hidden></div>
+        <p class="hint" id="wakelock-hint">Tieni questa pagina aperta e lo schermo acceso per tutta la durata della gara.</p>
+    </main>
+</body>
+</html>

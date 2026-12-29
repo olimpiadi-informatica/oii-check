@@ -2,6 +2,7 @@
 listen = "127.0.0.1:3000"
 data_dir = "data"
 max_screen_size_kib = 16384 # 16 MiB
+enable_camera = false # Enable /camera and /no-camera endpoints for /camera.html
 
 # Authentication configuration (Option A: CMS Tornado 4 signed cookie)
 [auth]
