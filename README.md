@@ -82,85 +82,64 @@ data/
 └── <username_or_token>/
     ├── logs.json
     └── <fingerprint>/
-        ├── 1775836491.512.jpg
-        ├── 1775836501.530.png
+        ├── screen/
+        │   ├── 1775836491.512.jpg
+        │   └── 1775836501.530.png
         └── camera/
             └── 1775836510.120.jpg
 ```
 
 ### `logs.json` Format
 
-Each line is a JSON object corresponding to either an internet check or a screenshot event.
+Each line is a JSON object with common envelope fields (`client_ts`, `server_ts`, `fp`) and a `type` discriminator (`"internet"`, `"screen"`, or `"camera"`):
+
+- `client_ts`: Unix timestamp (in seconds) recorded on the client device.
+- `server_ts`: Unix timestamp (in seconds) recorded when the server received the payload.
+- `fp`: 32-character hexadecimal client fingerprint.
 
 #### Internet Check Record
 
 ```json
 {
   "client_ts": 1775836490.123,
+  "server_ts": 1775836490.155,
   "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
-  "ic": [true, true, true, true],
-  "server_ts": 1775836490.155
+  "type": "internet",
+  "results": [true, true, true, true]
 }
 ```
 
-- `client_ts`: Unix timestamp (in seconds) recorded on the client device.
-- `server_ts`: Unix timestamp (in seconds) recorded when the server received the payload.
-- `fp`: 32-character hexadecimal client fingerprint.
-- `ic`: Array of booleans representing test outcomes (`true` indicates access was successfully blocked/restricted).
+- `results`: Array of booleans representing test outcomes (`true` indicates access was successfully blocked/restricted).
 
 #### Screen Capture Record
 
 ```json
 {
   "client_ts": 1775836491.512,
+  "server_ts": 1775836491.545,
   "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
-  "filename": "1775836491.512.jpg",
-  "server_ts": 1775836491.545
+  "type": "screen",
+  "file": "screen/1775836491.512.jpg"
 }
 ```
 
-- `filename`: Image filename within `{data_dir}/{user}/{fp}/`.
-
-#### No-Screen Record
-
-When screen recording is enabled (`ENABLE_SCREEN_RECORDING = true`) and the user has not enabled (or has stopped) screen sharing, `POST /no-screen` logs:
-
-```json
-{
-  "client_ts": 1775836491.512,
-  "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
-  "no_screen": true,
-  "server_ts": 1775836491.545
-}
-```
+- `file`: Image path relative to `{data_dir}/{user}/{fp}/`, or `null` when screen sharing is not active (`POST /no-screen`).
 
 #### Camera Capture Record
 
-When `enable_camera = true`, frames uploaded from `/camera.html` via `POST /camera` are saved under `{data_dir}/{user}/{fp}/camera/` and logged with `"source": "camera"`:
+When `enable_camera = true`, frames uploaded from `/camera.html` via `POST /camera` are saved under `{data_dir}/{user}/{fp}/camera/`:
 
 ```json
 {
   "client_ts": 1775836510.120,
+  "server_ts": 1775836510.155,
   "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
-  "source": "camera",
-  "filename": "camera/1775836510.120.jpg",
-  "server_ts": 1775836510.155
+  "type": "camera",
+  "file": "camera/1775836510.120.jpg"
 }
 ```
 
-#### No-Camera Record
-
-When a `/camera.html` session has started but the camera is stopped or interrupted, `POST /no-camera` logs:
-
-```json
-{
-  "client_ts": 1775836520.120,
-  "fp": "c8d0a5183f3e9c4b7260e1d0f85b34a1",
-  "source": "camera",
-  "no_camera": true,
-  "server_ts": 1775836520.150
-}
-```
+- `file`: Image path relative to `{data_dir}/{user}/{fp}/`, or `null` when the camera is stopped or interrupted (`POST /no-camera`).
 
 ---
 

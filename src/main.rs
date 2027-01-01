@@ -112,7 +112,8 @@ where
             .headers
             .get("X-OII-CLIENT-TS")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|ts| ts.is_finite())
             .ok_or(StatusCode::BAD_REQUEST)?;
         Ok(Self(client_ts))
     }
@@ -167,45 +168,20 @@ struct InternetPayload {
 }
 
 #[derive(Serialize)]
-struct InternetRecord {
+struct LogEntry {
     client_ts: f64,
-    fp: String,
-    ic: Vec<bool>,
     server_ts: f64,
+    fp: String,
+    #[serde(flatten)]
+    event: LogEvent,
 }
 
 #[derive(Serialize)]
-struct ScreenRecord {
-    client_ts: f64,
-    fp: String,
-    filename: String,
-    server_ts: f64,
-}
-
-#[derive(Serialize)]
-struct NoScreenRecord {
-    client_ts: f64,
-    fp: String,
-    no_screen: bool,
-    server_ts: f64,
-}
-
-#[derive(Serialize)]
-struct CameraRecord {
-    client_ts: f64,
-    fp: String,
-    source: &'static str,
-    filename: String,
-    server_ts: f64,
-}
-
-#[derive(Serialize)]
-struct NoCameraRecord {
-    client_ts: f64,
-    fp: String,
-    source: &'static str,
-    no_camera: bool,
-    server_ts: f64,
+#[serde(tag = "type", rename_all = "snake_case")]
+enum LogEvent {
+    Internet { results: Vec<bool> },
+    Screen { file: Option<String> },
+    Camera { file: Option<String> },
 }
 
 async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
@@ -220,9 +196,9 @@ async fn handle_ws(mut socket: WebSocket) {
     }
 }
 
-async fn append_log_record<T: Serialize>(
+async fn append_log_record(
     token_dir: &std::path::Path,
-    record: &T,
+    entry: &LogEntry,
 ) -> Result<(), StatusCode> {
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
@@ -230,7 +206,7 @@ async fn append_log_record<T: Serialize>(
         .open(token_dir.join("logs.json"))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let mut line = serde_json::to_vec(record).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut line = serde_json::to_vec(entry).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     line.push(b'\n');
     file.write_all(&line)
         .await
@@ -249,14 +225,14 @@ async fn internet(
     tokio::fs::create_dir_all(&token_dir)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let record = InternetRecord {
+    let entry = LogEntry {
         client_ts,
-        fp,
-        ic: data.ic,
         server_ts: unix_timestamp_seconds(),
+        fp,
+        event: LogEvent::Internet { results: data.ic },
     };
 
-    append_log_record(&token_dir, &record).await
+    append_log_record(&token_dir, &entry).await
 }
 
 async fn no_screen(
@@ -269,14 +245,14 @@ async fn no_screen(
     tokio::fs::create_dir_all(&token_dir)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let record = NoScreenRecord {
+    let entry = LogEntry {
         client_ts,
-        fp,
-        no_screen: true,
         server_ts: unix_timestamp_seconds(),
+        fp,
+        event: LogEvent::Screen { file: None },
     };
 
-    append_log_record(&token_dir, &record).await
+    append_log_record(&token_dir, &entry).await
 }
 
 async fn save_image_capture(
@@ -284,7 +260,7 @@ async fn save_image_capture(
     parts: &mut Parts,
     body: axum::body::Bytes,
     user: &str,
-    subdir: Option<&str>,
+    subdir: &str,
 ) -> Result<(f64, String, String, f64), StatusCode> {
     let ClientTs(client_ts) = ClientTs::from_request_parts(parts, state).await?;
     let Fingerprint(fp) = Fingerprint::from_request_parts(parts, state).await?;
@@ -300,8 +276,7 @@ async fn save_image_capture(
         return Err(StatusCode::BAD_REQUEST);
     };
 
-    let fp_dir = state.data_dir.join(user).join(&fp);
-    let target_dir = subdir.map_or_else(|| fp_dir.clone(), |s| fp_dir.join(s));
+    let target_dir = state.data_dir.join(user).join(&fp).join(subdir);
     tokio::fs::create_dir_all(&target_dir)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -311,7 +286,7 @@ async fn save_image_capture(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let filename = subdir.map_or(basename.clone(), |s| format!("{s}/{basename}"));
+    let filename = format!("{subdir}/{basename}");
     Ok((client_ts, fp, filename, server_ts))
 }
 
@@ -325,10 +300,15 @@ async fn screen(State(state): State<AppState>, req: Request) -> Result<(), Statu
 
     let Auth(token) = Auth::from_request_parts(&mut parts, &state).await?;
     let (client_ts, fp, filename, server_ts) =
-        save_image_capture(&state, &mut parts, body, &token, None).await?;
+        save_image_capture(&state, &mut parts, body, &token, "screen").await?;
     append_log_record(
         &state.data_dir.join(&token),
-        &ScreenRecord { client_ts, fp, filename, server_ts },
+        &LogEntry {
+            client_ts,
+            server_ts,
+            fp,
+            event: LogEvent::Screen { file: Some(filename) },
+        },
     )
     .await
 }
@@ -346,14 +326,13 @@ async fn no_camera(
     tokio::fs::create_dir_all(&token_dir)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let record = NoCameraRecord {
+    let entry = LogEntry {
         client_ts,
-        fp,
-        source: "camera",
-        no_camera: true,
         server_ts: unix_timestamp_seconds(),
+        fp,
+        event: LogEvent::Camera { file: None },
     };
-    append_log_record(&token_dir, &record).await
+    append_log_record(&token_dir, &entry).await
 }
 
 async fn camera(State(state): State<AppState>, req: Request) -> Result<(), StatusCode> {
@@ -369,10 +348,15 @@ async fn camera(State(state): State<AppState>, req: Request) -> Result<(), Statu
     }
     let CameraUser(user) = CameraUser::from_request_parts(&mut parts, &state).await?;
     let (client_ts, fp, filename, server_ts) =
-        save_image_capture(&state, &mut parts, body, &user, Some("camera")).await?;
+        save_image_capture(&state, &mut parts, body, &user, "camera").await?;
     append_log_record(
         &state.data_dir.join(&user),
-        &CameraRecord { client_ts, fp, source: "camera", filename, server_ts },
+        &LogEntry {
+            client_ts,
+            server_ts,
+            fp,
+            event: LogEvent::Camera { file: Some(filename) },
+        },
     )
     .await
 }
@@ -468,8 +452,8 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(logs.len(), 2);
-        assert_eq!((&logs[0]["source"], &logs[0]["filename"]), (&serde_json::json!("camera"), &serde_json::json!("camera/1.5.jpg")));
-        assert_eq!((&logs[1]["source"], &logs[1]["no_camera"]), (&serde_json::json!("camera"), &serde_json::json!(true)));
+        assert_eq!((&logs[0]["type"], &logs[0]["file"]), (&serde_json::json!("camera"), &serde_json::json!("camera/1.5.jpg")));
+        assert_eq!((&logs[1]["type"], &logs[1]["file"]), (&serde_json::json!("camera"), &serde_json::Value::Null));
         let _ = tokio::fs::remove_dir_all(&data_dir).await;
     }
 
@@ -482,5 +466,17 @@ mod tests {
         }
         let (mut parts, _) = Request::builder().header("X-OII-USER", "mario_rossi-01").body(()).unwrap().into_parts();
         assert_eq!(CameraUser::from_request_parts(&mut parts, &state).await.unwrap().0, "mario_rossi-01");
+    }
+
+    #[tokio::test]
+    async fn test_client_ts_validation() {
+        for bad in ["", "abc", "NaN", "nan", "inf", "-inf", "Infinity"] {
+            let (mut parts, _) = Request::builder().header("X-OII-CLIENT-TS", bad).body(()).unwrap().into_parts();
+            assert!(ClientTs::from_request_parts(&mut parts, &()).await.is_err(), "bad ts '{bad}'");
+        }
+        for (raw, expected) in [("0", 0.0), ("1798822001.5", 1798822001.5), ("-1.5", -1.5)] {
+            let (mut parts, _) = Request::builder().header("X-OII-CLIENT-TS", raw).body(()).unwrap().into_parts();
+            assert_eq!(ClientTs::from_request_parts(&mut parts, &()).await.unwrap().0, expected);
+        }
     }
 }
